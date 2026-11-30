@@ -1,0 +1,58 @@
+name: Web image dependency cache comparison
+
+on:
+  push:
+    branches: [web-image-cache-proof]
+    paths: [.github/workflows/web-image-cache-proof.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'boringcache/langfuse'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    name: ARM64 ${{ matrix.recipe }}
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [control, candidate]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Prepare matched source
+        env:
+          RECIPE: ${{ matrix.recipe }}
+        run: |
+          mkdir "$RUNNER_TEMP/langfuse"
+          git archive 3ed7240f94dc56b91ed0108a58fc605e08bf21af | tar -x -C "$RUNNER_TEMP/langfuse"
+          if [ "$RECIPE" = control ]; then
+            git show 6f1d180effd99738f6b7020599953ced6facff3c:web/Dockerfile > "$RUNNER_TEMP/langfuse/web/Dockerfile"
+          fi
+          lscpu | grep -E '^(Architecture|CPU\(s\)|Model name):'
+          df -h "$RUNNER_TEMP"
+      - name: Build with the first release ID
+        working-directory: ${{ runner.temp }}/langfuse
+        env:
+          BUILD_ID: 6f1d180effd99738f6b7020599953ced6facff3c
+        run: |
+          time docker buildx build --progress=plain --platform linux/arm64 --load \
+            --tag langfuse-web-proof:seed --file web/Dockerfile --build-arg "NEXT_PUBLIC_BUILD_ID=$BUILD_ID" .
+          actual=$(docker run --rm --network none --entrypoint node langfuse-web-proof:seed \
+            -p "require('node:fs').readFileSync('/app/web/.next/BUILD_ID','utf8').trim()")
+          test "$actual" = "$BUILD_ID"
+      - name: Rebuild with a new release ID
+        working-directory: ${{ runner.temp }}/langfuse
+        env:
+          BUILD_ID: 59ac76e987d66740c72ace2ba41de295212ea3e4
+        run: |
+          time docker buildx build --progress=plain --platform linux/arm64 --load \
+            --tag langfuse-web-proof:replay --file web/Dockerfile --build-arg "NEXT_PUBLIC_BUILD_ID=$BUILD_ID" .
+          actual=$(docker run --rm --network none --entrypoint node langfuse-web-proof:replay \
+            -p "require('node:fs').readFileSync('/app/web/.next/BUILD_ID','utf8').trim()")
+          test "$actual" = "$BUILD_ID"
+          docker image inspect --format '{{.Architecture}} {{.Config.User}} {{json .Config.Entrypoint}}' langfuse-web-proof:replay

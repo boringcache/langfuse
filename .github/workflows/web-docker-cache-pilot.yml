@@ -1,0 +1,38 @@
+name: Web Docker cache pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-docker-cache-pilot
+  cancel-in-progress: false
+
+jobs:
+  web:
+    if: vars.BORINGCACHE_DEFAULT_WORKSPACE != ''
+    name: Web image (ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BORINGCACHE_DEFAULT_WORKSPACE: ${{ vars.BORINGCACHE_DEFAULT_WORKSPACE }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set build ID
+        run: echo "NEXT_PUBLIC_BUILD_ID=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Build and load the web image
+        uses: boringcache/one@6b680206950cc926444c045302370653fae538f1 # v1.50.0
+        with:
+          mode: docker
+          trust-policy: publish
+          fail-on-cache-error: true
+      - name: Verify web image
+        run: bash scripts/ci/verify-web-cache-image.sh

@@ -16,7 +16,7 @@
     "node": "24"
   },
   "scripts": {
-    "build": "pnpm run rust:build",
+    "build": "node scripts/build.mjs",
     "rust:build": "node scripts/remove-generated-cargo-patch.mjs && napi build --platform --release",
     "build:debug": "pnpm run rust:build:debug",
     "rust:build:debug": "node scripts/remove-generated-cargo-patch.mjs && napi build --platform",

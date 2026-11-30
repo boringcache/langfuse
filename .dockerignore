@@ -17,3 +17,4 @@ ai-gateway/target
 packages/native/target
 packages/native/*.node
 /.boringcache.toml
+/packages/native/.ci-addon-cache/

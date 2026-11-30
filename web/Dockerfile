@@ -232,11 +232,6 @@ ENV SENTRY_ORG=$SENTRY_ORG
 ARG SENTRY_PROJECT
 ENV SENTRY_PROJECT=$SENTRY_PROJECT
 
-# Accept build id as NEXT_PUBLIC_BUILD_ID
-ARG NEXT_PUBLIC_BUILD_ID
-ENV NEXT_PUBLIC_BUILD_ID=$NEXT_PUBLIC_BUILD_ID
-ENV SENTRY_RELEASE=$NEXT_PUBLIC_BUILD_ID
-
 # Copy source code of isolated subworkspace
 COPY --from=pruner /app/out/full/ .
 
@@ -260,12 +255,21 @@ ENV NEXT_MANUAL_SIG_HANDLE true
 # set the CI flag to true to get CI specific logs
 ENV CI true
 
+# Dependency outputs are independent of the web build ID. Turbo restores
+# those outputs when the pruned source layer changes.
+ARG TARGETARCH
+RUN --mount=type=cache,id=langfuse-web-turbo-cache-${TARGETARCH},target=/app/.turbo/cache,sharing=locked \
+    NODE_OPTIONS='--max-old-space-size-percentage=75' turbo run build --filter='web^...'
+
+ARG NEXT_PUBLIC_BUILD_ID
+ENV NEXT_PUBLIC_BUILD_ID=$NEXT_PUBLIC_BUILD_ID
+ENV SENTRY_RELEASE=$NEXT_PUBLIC_BUILD_ID
+
 # .next/cache holds the Turbopack build cache and the incremental type-check
 # state. Both are keyed on file contents, so a cache from an older commit only
 # skips work for modules that did not change.
-ARG TARGETARCH
 RUN --mount=type=cache,id=langfuse-web-next-cache-${TARGETARCH},target=/app/web/.next/cache,sharing=locked \
-    NODE_OPTIONS='--max-old-space-size-percentage=75' turbo run build --filter=web...
+    NODE_OPTIONS='--max-old-space-size-percentage=75' pnpm --filter=web run build
 
 # Next copies .next/server/pages into the standalone output wholesale, including
 # the *.nft.json build traces (~300MB) that server.js never reads.

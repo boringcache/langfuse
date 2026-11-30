@@ -1,0 +1,30 @@
+[adapters.turbo]
+tag = "langfuse-web-tasks-linux-arm64"
+no-platform = true
+no-git = true
+
+[adapters.docker]
+tag = "langfuse-web-image-linux-arm64"
+no-platform = true
+no-git = true
+fail-on-cache-error = true
+mount-cache = true
+tool-cache = ["turbo:langfuse-web-tasks-linux-arm64"]
+command = [
+  "docker", "buildx", "build",
+  "--file", "web/Dockerfile",
+  "--platform", "linux/arm64",
+  "--build-arg", "NEXT_PUBLIC_BUILD_ID",
+  "--tag", "langfuse-web-cache-pilot:local",
+  "--load", ".",
+]
+
+[remotes.luxor]
+provider = "luxor"
+cpus = 4
+memory-mb = 16384
+disk-gb = 80
+fallback = "fail"
+
+[remotes.luxor.worker]
+timeout-seconds = 900

@@ -1,0 +1,75 @@
+name: Langfuse Docker cache shadows (rolling)
+
+on:
+  push:
+    branches: [cache-shadow-rolling]
+    paths:
+      - .github/cache-shadow-source
+
+permissions:
+  contents: read
+
+concurrency:
+  group: langfuse-docker-cache-shadow-rolling
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'boringcache/langfuse' && !github.event.created
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.pin.outputs.revision }}
+    steps:
+      - name: Check out the replay pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the next upstream revision
+        id: pin
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin=.github/cache-shadow-source
+          revision=$(cat "$pin")
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --depth=1 origin "$BEFORE"
+          previous=$(git show "FETCH_HEAD:$pin")
+          parent=$(gh api "repos/langfuse/langfuse/commits/$revision" --jq '.parents[0].sha')
+          if [[ "$previous" != "$parent" ]]; then
+            printf 'Expected %s to be the first parent of %s, got %s\n' "$previous" "$revision" "$parent" >&2
+            exit 1
+          fi
+          current=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            printf 'The rolling branch has moved beyond this workflow revision.\n' >&2
+            exit 1
+          fi
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+
+  replay:
+    name: ${{ matrix.lane }}
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: gateway
+          - lane: worker
+          - lane: web-preview
+          - lane: web-smoke
+            bake-target: langfuse-web
+          - lane: worker-smoke
+            bake-target: langfuse-worker
+    uses: ./.github/workflows/docker-cache-shadow.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      lane: ${{ matrix.lane }}
+      workspace: boringcache/langfuse-pilot
+      source-revision: ${{ needs.source.outputs.revision }}
+      # These tags were seeded by run 46659878537 and advance across source revisions.
+      cache-tag: lf-rolling-${{ matrix.lane }}-46659878537-1
+      bake-target: ${{ matrix.bake-target || '' }}

@@ -1,0 +1,3 @@
+[adapters.docker]
+no-git = true
+fail-on-cache-error = true

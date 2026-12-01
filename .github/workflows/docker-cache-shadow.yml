@@ -1,0 +1,118 @@
+name: Docker cache shadow
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        required: true
+      workspace:
+        type: string
+        required: true
+      connect:
+        type: boolean
+        default: false
+      source-revision:
+        type: string
+      cache-tag:
+        type: string
+      bake-target:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shadow:
+    if: inputs.connect || inputs.workspace != ''
+    name: ${{ inputs.lane }} (GitHub 4 vCPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CACHE_WORKSPACE: ${{ inputs.workspace }}
+      CACHE_TAG: ${{ inputs.cache-tag || format('langfuse-{0}-shadow', inputs.lane) }}
+      PILOT_SCRIPT: ${{ endsWith(inputs.lane, '-smoke') && 'smoke' || inputs.lane }}
+      BAKE_TARGET: ${{ inputs.bake-target }}
+      SOURCE_DIR: ${{ inputs.source-revision != '' && 'source' || '.' }}
+      SOURCE_REPOSITORY: ${{ inputs.source-revision != '' && 'langfuse/langfuse' || github.repository }}
+      COMPOSE_FILE: docker-compose.build.yml
+      COMPOSE_PROJECT_NAME: langfuse-cache-shadow
+      TELEMETRY_ENABLED: "false"
+    steps:
+      - name: Check out the pilot revision
+        if: ${{ !inputs.connect }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the upstream source revision
+        if: inputs.source-revision != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: langfuse/langfuse
+          ref: ${{ inputs.source-revision }}
+          path: source
+          persist-credentials: false
+
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Connect BoringCache
+        if: inputs.connect
+        run: boringcache ci connect --oidc-provider github-actions
+
+      - name: Set the build revision
+        if: ${{ !inputs.connect }}
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          test "$(nproc)" = 4
+          printf 'SOURCE_SHA=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Check the rolling cache tag
+        if: inputs.cache-tag != ''
+        env:
+          PUBLISHED_TAG: ${{ format('{0}-ubuntu-24-x86_64{1}', env.CACHE_TAG, inputs.bake-target != '' && format('-target-{0}', inputs.bake-target) || '') }}
+        run: |
+          boringcache ci run --oidc-provider github-actions -- \
+            boringcache check --no-git --no-platform --fail-on-miss --json "$CACHE_WORKSPACE" "$PUBLISHED_TAG" |
+            jq -e --arg tag "$PUBLISHED_TAG" '.results[] | select(.tag == $tag and .status == "hit" and .cache_type == "cache_entry")'
+
+      - name: Start dependency containers
+        if: ${{ !inputs.connect && endsWith(inputs.lane, '-smoke') }}
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/smoke.sh" start
+
+      - name: Build and load the image
+        if: ${{ !inputs.connect }}
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          boringcache ci run --oidc-provider github-actions -- \
+            bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/$PILOT_SCRIPT.sh" build
+
+      - name: Verify the image
+        if: ${{ !inputs.connect }}
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/$PILOT_SCRIPT.sh" verify
+
+      - name: Report Compose diagnostics
+        if: failure() && !inputs.connect && endsWith(inputs.lane, '-smoke')
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          cat "$RUNNER_TEMP/deps.log" || true
+          docker compose ps -a || true
+          docker compose logs --tail 80 || true
+
+      - name: Stop Compose services
+        if: always() && !inputs.connect && endsWith(inputs.lane, '-smoke')
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: docker compose down --volumes --remove-orphans

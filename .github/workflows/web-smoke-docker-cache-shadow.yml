@@ -1,0 +1,42 @@
+name: Web smoke Docker cache shadow
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "packages/**"
+      - "ee/**"
+      - "scripts/docker/**"
+      - "patches/**"
+      - ".dockerignore"
+      - ".npmrc"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - "scripts/vitest/ci-reporter.ts"
+      - "docker-compose.build.yml"
+      - ".github/workflows/web-smoke-docker-cache-shadow.yml"
+      - ".github/workflows/docker-cache-shadow.yml"
+      - ".github/scripts/docker-cache-shadow/web-mounts.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/docker-cache-shadow.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      lane: web-smoke
+      workspace: ${{ vars.LANGFUSE_WEB_SMOKE_SHADOW_WORKSPACE }}
+      bake-target: langfuse-web

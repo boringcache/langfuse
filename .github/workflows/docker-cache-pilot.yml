@@ -10,6 +10,7 @@ on:
         options:
           - ai-gateway
           - worker
+          - web
 
 permissions:
   contents: read

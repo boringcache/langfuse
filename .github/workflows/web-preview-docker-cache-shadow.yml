@@ -1,0 +1,92 @@
+name: Web preview Docker cache shadow
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "packages/**"
+      - "ee/**"
+      - "scripts/docker/**"
+      - "patches/**"
+      - ".dockerignore"
+      - ".npmrc"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - "scripts/vitest/ci-reporter.ts"
+      - ".github/workflows/web-preview-docker-cache-shadow.yml"
+  workflow_dispatch:
+    inputs:
+      connect:
+        description: Connect this repository to a BoringCache workspace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.connect || vars.LANGFUSE_WEB_PREVIEW_SHADOW_WORKSPACE != '')
+    name: Web preview (GitHub 4 vCPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the build revision
+        if: ${{ !inputs.connect }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Connect BoringCache
+        if: inputs.connect
+        run: boringcache ci connect --oidc-provider github-actions
+
+      - name: Build and load the image
+        if: ${{ !inputs.connect }}
+        env:
+          PILOT_WORKSPACE: ${{ vars.LANGFUSE_WEB_PREVIEW_SHADOW_WORKSPACE }}
+        run: |
+          boringcache ci run --oidc-provider github-actions -- \
+            boringcache docker --workspace "$PILOT_WORKSPACE" \
+            --tag langfuse-web-preview-shadow --no-git --write --fail-on-cache-error \
+            --tool-cache turbo:langfuse-web-preview-shadow-turbo --tool-cache go:langfuse-web-preview-shadow-go \
+            -- docker buildx build --load \
+            --build-arg "NEXT_PUBLIC_BUILD_ID=$GITHUB_SHA" \
+            --build-arg NEXT_PUBLIC_SIGN_UP_DISABLED=false \
+            --build-arg NEXT_PUBLIC_LANGFUSE_CLOUD_REGION=DEV \
+            --build-arg NEXT_PUBLIC_PREVIEW_DEMO_AUTO_SIGN_IN=true \
+            --build-arg "NEXT_PUBLIC_PREVIEW_PR_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" \
+            --build-arg NEXT_PUBLIC_PREVIEW_PR_AUTHOR=langfuse \
+            --build-arg "NEXT_PUBLIC_PREVIEW_LAST_UPDATED=$(TZ=UTC git show -s --date=iso-strict-local --format=%cd HEAD)" \
+            -f web/Dockerfile -t langfuse-web:preview-shadow .
+
+      - name: Verify the image
+        if: ${{ !inputs.connect }}
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' langfuse-web:preview-shadow)" = linux/amd64
+          actual=$(docker run --rm --network none --entrypoint node langfuse-web:preview-shadow \
+            -p "require('node:fs').readFileSync('/app/web/.next/BUILD_ID', 'utf8').trim()")
+          test "$actual" = "$GITHUB_SHA"
+          printf 'Verified web preview build ID %s\n' "$actual"

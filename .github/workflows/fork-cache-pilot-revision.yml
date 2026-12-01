@@ -1,0 +1,106 @@
+name: Build Langfuse Docker shadows at one revision
+
+on:
+  workflow_call:
+    inputs:
+      source-revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PILOT_WORKSPACE: boringcache/langfuse-pilot
+
+jobs:
+  build:
+    name: ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: gateway
+            revision: 029870ef8d37653806989d1c7fd5c97bea7a7588
+          - profile: worker
+            revision: 71d8bc6ed104ebcdeb5108fed04ccefa2e1cadd8
+          - profile: web-preview
+            revision: f8e4a0d32d095896acb2dc98f51f4eee6b40ccde
+          - profile: web-smoke
+            revision: ddcb557f24b1f0cdc1f17a0643b71cb36ffedab1
+          - profile: worker-smoke
+            revision: 979a58ba1d5ae0db1067d09ff5b8d8caf578a1e7
+    env:
+      PROFILE: ${{ matrix.profile }}
+      COMPOSE_FILE: docker-compose.build.yml
+      COMPOSE_PROJECT_NAME: langfuse-cache-shadow
+      TELEMETRY_ENABLED: "false"
+    steps:
+      - name: Check out the pilot branch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.revision }}
+          path: pilot
+          persist-credentials: false
+
+      - name: Check out the upstream source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: langfuse/langfuse
+          ref: ${{ inputs.source-revision }}
+          path: source
+          persist-credentials: false
+
+      - name: Extract the pilot steps
+        run: |
+          test "$(nproc)" = 4
+          ruby -ryaml <<'RUBY'
+          profile = ENV.fetch("PROFILE")
+          steps = YAML.load_file("pilot/.github/workflows/#{profile}-docker-cache-shadow.yml").fetch("jobs").fetch("shadow").fetch("steps")
+          {
+            "install" => "Install BoringCache",
+            "start" => "Start dependency containers",
+            "build" => "Build and load the image",
+            "verify" => "Verify the image",
+            "diagnostics" => "Report Compose diagnostics",
+            "stop" => "Stop Compose services"
+          }.each do |file, name|
+            step = steps.find { |candidate| candidate["name"] == name }
+            next unless step
+            script = step.fetch("run")
+            run_scope = [ENV.fetch("GITHUB_RUN_ID"), ENV.fetch("GITHUB_RUN_ATTEMPT")].join("-")
+            tag = "lf-rolling-#{profile}-#{run_scope}"
+            script = script.gsub("langfuse-#{profile}-shadow", tag) if file == "build"
+            File.write(File.join(ENV.fetch("RUNNER_TEMP"), "shadow-#{file}.sh"), script)
+          end
+          RUBY
+
+      - name: Install BoringCache
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-install.sh"
+
+      - name: Start dependency containers
+        working-directory: source
+        if: endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-start.sh"
+
+      - name: Build and load the image
+        working-directory: source
+        run: env GITHUB_REPOSITORY=langfuse/langfuse GITHUB_SHA="$(git rev-parse HEAD)" \
+            bash -eo pipefail "$RUNNER_TEMP/shadow-build.sh"
+
+      - name: Verify the image
+        working-directory: source
+        run: env GITHUB_SHA="$(git rev-parse HEAD)" bash -eo pipefail "$RUNNER_TEMP/shadow-verify.sh"
+
+      - name: Report Compose diagnostics
+        working-directory: source
+        if: failure() && endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-diagnostics.sh"
+
+      - name: Stop Compose services
+        working-directory: source
+        if: always() && endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-stop.sh"

@@ -1,0 +1,49 @@
+name: AI gateway preview cache shadow
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ai-gateway/**"
+      - "packages/ai-gateway-guardrail-rules/**"
+      - ".boringcache.toml"
+      - ".github/workflows/gateway-preview-cache-shadow.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: github.ref == 'refs/heads/main' && vars.LANGFUSE_GATEWAY_SHADOW_WORKSPACE != ''
+    name: Build and verify gateway image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and load the image
+        uses: boringcache/one@6b680206950cc926444c045302370653fae538f1 # v1.50.0
+        env:
+          BORINGCACHE_DEFAULT_WORKSPACE: ${{ vars.LANGFUSE_GATEWAY_SHADOW_WORKSPACE }}
+          BUILD_ID: ${{ github.sha }}
+        with:
+          mode: docker
+          trust-policy: publish
+          fail-on-cache-error: true
+
+      - name: Verify the image
+        run: |
+          image=langfuse-gateway:shadow
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          test "$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" | grep '^BUILD_ID=')" = "BUILD_ID=$GITHUB_SHA"
+          bash ai-gateway/scripts/smoke-image.sh "$image"

@@ -1,0 +1,9 @@
+[adapters.docker]
+tag = "langfuse-gateway-preview-shadow"
+no-git = true
+fail-on-cache-error = true
+command = [
+  "docker", "buildx", "build", "--load", "--pull",
+  "--target", "runtime", "--build-arg", "BUILD_ID",
+  "-f", "ai-gateway/Dockerfile", "-t", "langfuse-gateway:shadow", ".",
+]

@@ -1,0 +1,72 @@
+name: Gateway Docker cache shadow
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ai-gateway/**"
+      - "packages/ai-gateway-guardrail-rules/**"
+      - ".github/workflows/gateway-docker-cache-shadow.yml"
+  workflow_dispatch:
+    inputs:
+      connect:
+        description: Connect this repository to a BoringCache workspace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.connect || vars.LANGFUSE_GATEWAY_SHADOW_WORKSPACE != '')
+    name: Gateway image (GitHub 4 vCPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the build revision
+        if: ${{ !inputs.connect }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Connect BoringCache
+        if: inputs.connect
+        run: boringcache ci connect --oidc-provider github-actions
+
+      - name: Build and load the image
+        if: ${{ !inputs.connect }}
+        env:
+          PILOT_WORKSPACE: ${{ vars.LANGFUSE_GATEWAY_SHADOW_WORKSPACE }}
+        run: |
+          boringcache ci run --oidc-provider github-actions -- \
+            boringcache docker --workspace "$PILOT_WORKSPACE" \
+            --tag langfuse-gateway-shadow --no-git --write --fail-on-cache-error -- \
+            docker buildx build --load --pull --target runtime --build-arg "BUILD_ID=$GITHUB_SHA" \
+            -f ai-gateway/Dockerfile -t langfuse-gateway:shadow .
+
+      - name: Verify the image
+        if: ${{ !inputs.connect }}
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' langfuse-gateway:shadow)" = linux/amd64
+          test "$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' langfuse-gateway:shadow | grep '^BUILD_ID=')" = "BUILD_ID=$GITHUB_SHA"
+          bash ai-gateway/scripts/smoke-image.sh langfuse-gateway:shadow

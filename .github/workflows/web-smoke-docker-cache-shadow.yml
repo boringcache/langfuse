@@ -1,0 +1,120 @@
+name: Web smoke Docker cache shadow
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "packages/**"
+      - "ee/**"
+      - "scripts/docker/**"
+      - "patches/**"
+      - ".dockerignore"
+      - ".npmrc"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - "scripts/vitest/ci-reporter.ts"
+      - "docker-compose.build.yml"
+      - ".github/workflows/web-smoke-docker-cache-shadow.yml"
+  workflow_dispatch:
+    inputs:
+      connect:
+        description: Connect this repository to a BoringCache workspace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.connect || vars.LANGFUSE_WEB_SMOKE_SHADOW_WORKSPACE != '')
+    name: Web smoke (GitHub 4 vCPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      COMPOSE_FILE: docker-compose.build.yml
+      COMPOSE_PROJECT_NAME: langfuse-cache-shadow
+      TELEMETRY_ENABLED: "false"
+    steps:
+      - name: Check out the build revision
+        if: ${{ !inputs.connect }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Connect BoringCache
+        if: inputs.connect
+        run: boringcache ci connect --oidc-provider github-actions
+
+      - name: Start dependency containers
+        if: ${{ !inputs.connect }}
+        run: |
+          (
+            result=0
+            docker compose up -d --wait --wait-timeout 180 postgres redis minio clickhouse || result=$?
+            printf '%s\n' "$result" > "$RUNNER_TEMP/deps.exit"
+          ) > "$RUNNER_TEMP/deps.log" 2>&1 &
+
+      - name: Build and load the image
+        if: ${{ !inputs.connect }}
+        env:
+          PILOT_WORKSPACE: ${{ vars.LANGFUSE_WEB_SMOKE_SHADOW_WORKSPACE }}
+        run: |
+          docker compose build --print > "$RUNNER_TEMP/bake.json"
+          boringcache ci run --oidc-provider github-actions -- \
+            boringcache docker --workspace "$PILOT_WORKSPACE" \
+            --tag langfuse-web-smoke-shadow --no-git --write --fail-on-cache-error \
+            --tool-cache turbo:langfuse-web-smoke-shadow-turbo --tool-cache go:langfuse-web-smoke-shadow-go \
+            -- docker buildx bake --load -f "$RUNNER_TEMP/bake.json" \
+            --set "*.args.BASE_IMAGE=registry.access.redhat.com/ubi9/ubi:9.9" \
+            --set "*.args.MICRO_BASE_IMAGE=registry.access.redhat.com/ubi9/ubi-micro:9.9" \
+            --set "langfuse-web.args.NEXT_IGNORE_BUILD_ERRORS=true" \
+            langfuse-web
+
+      - name: Verify the image
+        if: ${{ !inputs.connect }}
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' langfuse-cache-shadow-langfuse-web:latest)" = linux/amd64
+          for _ in {1..190}; do
+            test -s "$RUNNER_TEMP/deps.exit" && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/deps.log"
+          test "$(cat "$RUNNER_TEMP/deps.exit")" = 0
+          docker compose up --no-build --pull never -d --wait --wait-timeout 180 langfuse-web
+          curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors \
+            http://localhost:3000/api/public/health
+          printf '\n'
+
+      - name: Report Compose diagnostics
+        if: ${{ failure() && !inputs.connect }}
+        run: |
+          cat "$RUNNER_TEMP/deps.log" || true
+          docker compose ps -a || true
+          docker compose logs --tail 80 || true
+
+      - name: Stop Compose services
+        if: ${{ always() && !inputs.connect }}
+        run: docker compose down --volumes --remove-orphans

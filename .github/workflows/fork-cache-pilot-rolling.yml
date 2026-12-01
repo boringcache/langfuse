@@ -14,14 +14,14 @@ permissions:
 jobs:
   seed:
     if: github.repository == 'boringcache/langfuse'
-    name: Seed 5d19bd9
-    uses: ./.github/workflows/fork-cache-pilot-revision.yml
-    with:
-      source-revision: 5d19bd945f3a23bf3f75e310b102076822bd3927
-
-  replay:
-    name: Replay 43f9cc6
-    needs: seed
+    name: Seed 43f9cc6
     uses: ./.github/workflows/fork-cache-pilot-revision.yml
     with:
       source-revision: 43f9cc68d0339ea41528195b2e6770a0f1eab173
+
+  replay:
+    name: Roll to a9c7623
+    needs: seed
+    uses: ./.github/workflows/fork-cache-pilot-revision.yml
+    with:
+      source-revision: a9c76233660e357ba1f35e0abeebd9ec6202d932

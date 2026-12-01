@@ -5,6 +5,7 @@ npm-debug.log
 README.md
 .pnpm-store
 **/.pnpm-store
+/web/.boringcache.toml
 .turbo
 **/.turbo
 **/.next

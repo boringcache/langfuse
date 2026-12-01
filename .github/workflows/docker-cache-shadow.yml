@@ -1,0 +1,80 @@
+name: Docker cache shadow
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        required: true
+      workspace:
+        type: string
+        required: true
+      bake-target:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shadow:
+    if: inputs.workspace != ''
+    name: ${{ inputs.lane }} (GitHub 4 vCPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CACHE_WORKSPACE: ${{ inputs.workspace }}
+      CACHE_TAG: ${{ format('langfuse-{0}-shadow', inputs.lane) }}
+      PILOT_SCRIPT: ${{ endsWith(inputs.lane, '-smoke') && 'smoke' || inputs.lane }}
+      BAKE_TARGET: ${{ inputs.bake-target }}
+      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_REPOSITORY: ${{ github.repository }}
+      COMPOSE_FILE: docker-compose.build.yml
+      COMPOSE_PROJECT_NAME: langfuse-cache-shadow
+      TELEMETRY_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the runner
+        run: test "$(nproc)" = 4
+
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Apply web cache mounts
+        if: ${{ startsWith(inputs.lane, 'web-') }}
+        run: git apply "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/web-mounts.patch"
+
+      - name: Start dependency containers
+        if: ${{ endsWith(inputs.lane, '-smoke') }}
+        run: bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/smoke.sh" start
+
+      - name: Build and load the image
+        run: |
+          boringcache ci run --oidc-provider github-actions -- \
+            bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/$PILOT_SCRIPT.sh" build
+
+      - name: Verify the image
+        run: bash -eo pipefail "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/$PILOT_SCRIPT.sh" verify
+
+      - name: Report Compose diagnostics
+        if: failure() && endsWith(inputs.lane, '-smoke')
+        run: |
+          cat "$RUNNER_TEMP/deps.log" || true
+          docker compose ps -a || true
+          docker compose logs --tail 80 || true
+
+      - name: Stop Compose services
+        if: always() && endsWith(inputs.lane, '-smoke')
+        run: docker compose down --volumes --remove-orphans

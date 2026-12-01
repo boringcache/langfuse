@@ -1,0 +1,163 @@
+name: Langfuse Docker shadow proof
+
+on:
+  push:
+    branches: [fork-cache-pilot-proof]
+    paths: [.github/workflows/fork-cache-pilot-proof.yml]
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PILOT_WORKSPACE: boringcache/langfuse-pilot
+
+jobs:
+  connect:
+    if: github.repository == 'boringcache/langfuse'
+    name: Verify the Machine connection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install BoringCache
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/boringcache" \
+            https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64
+          cd "$RUNNER_TEMP"
+          echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check --strict
+          chmod +x boringcache
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check the workspace binding
+        id: binding
+        run: |
+          if boringcache ci run --oidc-provider github-actions -- \
+              boringcache tags "$PILOT_WORKSPACE" --limit 1 --json >/dev/null; then
+            echo "connected=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Request one-time Machine approval
+        if: steps.binding.outputs.connected != 'true'
+        run: |
+          (
+            result=0
+            boringcache ci connect --oidc-provider github-actions </dev/null || result=$?
+            printf '%s\n' "$result" > "$RUNNER_TEMP/connect.exit"
+          ) > "$RUNNER_TEMP/connect.log" 2>&1 &
+          for _ in {1..30}; do
+            approval=$(sed -n 's/^ *Direct link: \(https:\/\/boringcache\.com\/cli\/connect\/[^ ]*\)$/\1/p' "$RUNNER_TEMP/connect.log")
+            [[ -n "$approval" ]] && break
+            sleep 1
+          done
+          test -n "$approval"
+          cat > "$RUNNER_TEMP/approval-public.pem" <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmo7l3eFaReDVImAJy7X6
+          VKRlldIDkz/92BxS3F2CfDh80NtQbXYmcjhSmOb0SQJswEzrE7h8DMUNzZYHZ24D
+          +iSXS2h9n8u4Si3kmE9n0uVGHwq09cee0PyxUOAT7C7poCXal34DmUpyAhK/R8r4
+          ZGAy3T9FONmcT3zdP438gr+AfqfMB2ZbXXv0u8+3T2MvHl2jM/jTgjjCOjblpkIK
+          2YPj6nrfEwaDp5xSgHO7Sy03Qc0mI36OOcyN2Wc/NIgHKdi+KZCFoQq5MMdBTPAR
+          mQqdjTJmrKFG6Eo39Q4/9NrDxJRiMu72o4o9VN2Bmi4i2reIA/1/6If9ui9KbErt
+          NQIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          printf '%s' "$approval" | openssl pkeyutl -encrypt -pubin \
+            -inkey "$RUNNER_TEMP/approval-public.pem" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+            -out "$RUNNER_TEMP/approval.enc"
+
+      - name: Upload encrypted approval link
+        if: steps.binding.outputs.connected != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: machine-approval
+          path: ${{ runner.temp }}/approval.enc
+          retention-days: 1
+
+      - name: Wait for approval
+        if: steps.binding.outputs.connected != 'true'
+        run: |
+          for _ in {1..160}; do
+            test -s "$RUNNER_TEMP/connect.exit" && break
+            sleep 5
+          done
+          test "$(cat "$RUNNER_TEMP/connect.exit")" = 0
+          boringcache ci run --oidc-provider github-actions -- \
+            boringcache tags "$PILOT_WORKSPACE" --limit 1 --json >/dev/null
+          printf 'Verified Machine access to %s\n' "$PILOT_WORKSPACE"
+
+  build:
+    name: ${{ matrix.profile }}
+    needs: connect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: gateway
+            revision: 029870ef8d37653806989d1c7fd5c97bea7a7588
+          - profile: worker
+            revision: 71d8bc6ed104ebcdeb5108fed04ccefa2e1cadd8
+          - profile: web-preview
+            revision: f8e4a0d32d095896acb2dc98f51f4eee6b40ccde
+          - profile: web-smoke
+            revision: ddcb557f24b1f0cdc1f17a0643b71cb36ffedab1
+          - profile: worker-smoke
+            revision: 979a58ba1d5ae0db1067d09ff5b8d8caf578a1e7
+    env:
+      PROFILE: ${{ matrix.profile }}
+      COMPOSE_FILE: docker-compose.build.yml
+      COMPOSE_PROJECT_NAME: langfuse-cache-shadow
+      TELEMETRY_ENABLED: "false"
+    steps:
+      - name: Check out the pilot branch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+
+      - name: Extract the pilot steps
+        run: |
+          test "$(nproc)" = 4
+          ruby -ryaml <<'RUBY'
+          profile = ENV.fetch("PROFILE")
+          steps = YAML.load_file(".github/workflows/#{profile}-docker-cache-shadow.yml").fetch("jobs").fetch("shadow").fetch("steps")
+          {
+            "install" => "Install BoringCache",
+            "start" => "Start dependency containers",
+            "build" => "Build and load the image",
+            "verify" => "Verify the image",
+            "diagnostics" => "Report Compose diagnostics",
+            "stop" => "Stop Compose services"
+          }.each do |file, name|
+            step = steps.find { |candidate| candidate["name"] == name }
+            next unless step
+            script = step.fetch("run")
+            tag = "langfuse-#{profile}-fork-proof"
+            script = script.gsub("langfuse-#{profile}-shadow", tag) if file == "build"
+            File.write(File.join(ENV.fetch("RUNNER_TEMP"), "shadow-#{file}.sh"), script)
+          end
+          RUBY
+
+      - name: Install BoringCache
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-install.sh"
+
+      - name: Start dependency containers
+        if: endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-start.sh"
+
+      - name: Build and load the image
+        run: env GITHUB_SHA="$(git rev-parse HEAD)" bash -eo pipefail "$RUNNER_TEMP/shadow-build.sh"
+
+      - name: Verify the image
+        run: env GITHUB_SHA="$(git rev-parse HEAD)" bash -eo pipefail "$RUNNER_TEMP/shadow-verify.sh"
+
+      - name: Report Compose diagnostics
+        if: failure() && endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-diagnostics.sh"
+
+      - name: Stop Compose services
+        if: always() && endsWith(matrix.profile, '-smoke')
+        run: bash -eo pipefail "$RUNNER_TEMP/shadow-stop.sh"

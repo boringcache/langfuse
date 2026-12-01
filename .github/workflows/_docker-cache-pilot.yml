@@ -19,7 +19,10 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && inputs.workspace != ''
+    if: >-
+      github.repository == 'boringcache/langfuse' &&
+      github.ref == 'refs/heads/docker-cache-pilot-proof' &&
+      inputs.workspace != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

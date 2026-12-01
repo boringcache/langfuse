@@ -1,26 +1,26 @@
-name: Docker cache pilot
+name: Docker cache pilot verification
 
 on:
-  workflow_dispatch:
-    inputs:
-      image:
-        description: Image to build
-        type: choice
-        default: ai-gateway
-        options:
-          - ai-gateway
-          - worker
-          - web
+  push:
+    branches: [docker-cache-pilot-proof]
+    paths:
+      - .github/workflows/docker-cache-pilot.yml
+      - .github/workflows/_docker-cache-pilot.yml
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ai-gateway, worker, web]
     uses: $/.github/workflows/_docker-cache-pilot.yml
     permissions:
       contents: read
       id-token: write
     with:
-      directory: ${{ inputs.image }}
-      workspace: ${{ vars.LANGFUSE_DOCKER_CACHE_WORKSPACE }}
+      directory: ${{ matrix.image }}
+      workspace: boringcache/langfuse-pilot

@@ -1,0 +1,30 @@
+name: Set up native addon cache
+description: Install the cache CLI for the Linux x64 test build
+
+inputs:
+  workspace:
+    required: true
+  policy:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install cache CLI
+      shell: bash
+      env:
+        BORINGCACHE_WORKSPACE: ${{ inputs.workspace }}
+        CACHE_POLICY: ${{ inputs.policy }}
+      run: |
+        case "$CACHE_POLICY" in write|read-only) ;; *) exit 1 ;; esac
+        [[ "$BORINGCACHE_WORKSPACE" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$ ]]
+        install_dir=$(mktemp -d "$RUNNER_TEMP/native-addon-cache.XXXXXX")
+        cd "$install_dir"
+        curl --fail --silent --show-error --location --retry 3 \
+          https://github.com/boringcache/cli/releases/download/v1.50.0/boringcache-linux-amd64 \
+          --output boringcache
+        echo "fe07fa9ae32ce1bc40a92b93eaeb6e97b80947ea07a60f063f4b5cc0460b19bc  boringcache" | sha256sum --check
+        chmod 0755 boringcache
+        echo "$install_dir" >> "$GITHUB_PATH"
+        printf 'BORINGCACHE_DEFAULT_WORKSPACE=%s\nLANGFUSE_NATIVE_CACHE_POLICY=%s\n' \
+          "$BORINGCACHE_WORKSPACE" "$CACHE_POLICY" >> "$GITHUB_ENV"

@@ -902,6 +902,9 @@ jobs:
           path: /tmp/docker-diagnostics
           if-no-files-found: ignore
   tests-web:
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 30
     runs-on: blacksmith-16vcpu-ubuntu-2404
     needs:
@@ -995,6 +998,12 @@ jobs:
           (set +e; docker compose --env-file .env.runtime -f docker-compose.dev${{ matrix.deploy-mode }}.yml up -d --wait --wait-timeout 180 > /tmp/compose-up.log 2>&1; echo $? > /tmp/compose-up.exit) &
         env:
           POSTGRES_VERSION: ${{ matrix.postgres-version }}
+      - name: Set up native addon cache
+        if: vars.LANGFUSE_NATIVE_ADDON_CACHE == 'true' && vars.BORINGCACHE_DEFAULT_WORKSPACE != '' && (github.event_name == 'merge_group' || (github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
+        uses: ./.github/actions/setup-native-addon-cache
+        with:
+          workspace: ${{ vars.BORINGCACHE_DEFAULT_WORKSPACE }}
+          policy: ${{ github.event_name == 'merge_group' && 'read-only' || 'write' }}
       - name: Build
         run: pnpm turbo run build:test
         env:
@@ -1131,6 +1140,9 @@ jobs:
         run: pnpm run test-client
 
   tests-worker:
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     runs-on: blacksmith-16vcpu-ubuntu-2404
     needs:
@@ -1205,6 +1217,12 @@ jobs:
         run: |
           bash scripts/ci/install-golang-migrate.sh
           which migrate
+      - name: Set up native addon cache
+        if: vars.LANGFUSE_NATIVE_ADDON_CACHE == 'true' && vars.BORINGCACHE_DEFAULT_WORKSPACE != '' && (github.event_name == 'merge_group' || (github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
+        uses: ./.github/actions/setup-native-addon-cache
+        with:
+          workspace: ${{ vars.BORINGCACHE_DEFAULT_WORKSPACE }}
+          policy: ${{ github.event_name == 'merge_group' && 'read-only' || 'write' }}
       - name: Build
         # Runs before "Seed DB" (`prisma migrate dev`), so generate the Prisma
         # client the shared build type-checks against here. `prisma generate`

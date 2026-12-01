@@ -1,4 +1,4 @@
-name: Docker cache pilot verification
+name: Docker cache pilot reuse verification
 
 on:
   push:

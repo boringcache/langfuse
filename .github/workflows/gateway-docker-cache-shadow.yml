@@ -1,0 +1,34 @@
+name: Gateway Docker cache shadow
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ai-gateway/**"
+      - "packages/ai-gateway-guardrail-rules/**"
+      - ".github/workflows/gateway-docker-cache-shadow.yml"
+  workflow_dispatch:
+    inputs:
+      connect:
+        description: Connect this repository to a BoringCache workspace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/docker-cache-shadow.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      lane: gateway
+      workspace: ${{ vars.LANGFUSE_GATEWAY_SHADOW_WORKSPACE }}
+      connect: ${{ inputs.connect || false }}

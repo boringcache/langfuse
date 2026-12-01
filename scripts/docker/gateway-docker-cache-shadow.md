@@ -16,9 +16,11 @@ It runs independently of the existing CI and deploy workflows, with a
    BoringCache workspace** selected. Open the verification URL from the
    **Connect BoringCache** step and approve publishing from trusted jobs
    in the agreed workspace. For a hosted pilot, coordinate that approval
-   with BoringCache. If this repository already has a Machine connection,
-   check with its owner before reconnecting. Reconnecting to a different
-   workspace can move the repository's existing connection.
+   with BoringCache. Check for an existing GitHub organization or repository
+   connection before enrolling. A GitHub organization connects to one
+   BoringCache namespace. Reuse its approved namespace when it already has
+   one. Reconnecting the repository to a different workspace can move its
+   existing connection.
 3. Set the Actions repository variable
    `LANGFUSE_GATEWAY_SHADOW_WORKSPACE` to the approved
    `namespace/workspace`. Run the workflow again on `main` with Connect

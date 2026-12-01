@@ -2,7 +2,7 @@ name: Langfuse Docker cache shadows (rolling)
 
 on:
   push:
-    branches: [cache-shadow-rolling]
+    branches: [cache-shadow-plus]
     paths:
       - .github/cache-shadow-source
 
@@ -49,27 +49,11 @@ jobs:
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
 
   replay:
-    name: ${{ matrix.lane }}
+    name: Replay
     needs: source
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - lane: gateway
-          - lane: worker
-          - lane: web-preview
-          - lane: web-smoke
-            bake-target: langfuse-web
-          - lane: worker-smoke
-            bake-target: langfuse-worker
-    uses: ./.github/workflows/docker-cache-shadow.yml
+    uses: ./.github/workflows/fork-cache-shadow-plus-revision.yml
     permissions:
       contents: read
       id-token: write
     with:
-      lane: ${{ matrix.lane }}
-      workspace: boringcache/langfuse-pilot
       source-revision: ${{ needs.source.outputs.revision }}
-      # These tags were seeded by run 46659878537 and advance across source revisions.
-      cache-tag: lf-rolling-${{ matrix.lane }}-46659878537-1
-      bake-target: ${{ matrix.bake-target || '' }}

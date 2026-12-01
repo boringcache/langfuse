@@ -18,6 +18,9 @@ on:
         type: string
       bake-target:
         type: string
+      require-cache:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -79,13 +82,18 @@ jobs:
           printf 'SOURCE_SHA=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Check the rolling cache tag
-        if: inputs.cache-tag != ''
+        if: inputs.cache-tag != '' && inputs.require-cache
         env:
           PUBLISHED_TAG: ${{ format('{0}-ubuntu-24-x86_64{1}', env.CACHE_TAG, inputs.bake-target != '' && format('-target-{0}', inputs.bake-target) || '') }}
         run: |
           boringcache ci run --oidc-provider github-actions -- \
             boringcache check --no-git --no-platform --fail-on-miss --json "$CACHE_WORKSPACE" "$PUBLISHED_TAG" |
             jq -e --arg tag "$PUBLISHED_TAG" '.results[] | select(.tag == $tag and .status == "hit" and .cache_type == "cache_entry")'
+
+      - name: Apply web cache mounts
+        if: ${{ !inputs.connect && startsWith(inputs.lane, 'web-') }}
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: git apply "$GITHUB_WORKSPACE/.github/scripts/docker-cache-shadow/web-mounts.patch"
 
       - name: Start dependency containers
         if: ${{ !inputs.connect && endsWith(inputs.lane, '-smoke') }}

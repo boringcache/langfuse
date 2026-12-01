@@ -13,6 +13,7 @@ case "$1" in
     web_options=()
     if [[ "$BAKE_TARGET" == langfuse-web ]]; then
       web_options=(
+        --mount-cache
         --tool-cache "turbo:$CACHE_TAG-turbo"
         --tool-cache "go:$CACHE_TAG-go"
       )

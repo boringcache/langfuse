@@ -1,0 +1,41 @@
+name: Langfuse Docker Plus shadows at one revision
+
+on:
+  workflow_call:
+    inputs:
+      source-revision:
+        type: string
+        required: true
+      require-cache:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'boringcache/langfuse'
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: gateway
+          - lane: worker
+          - lane: web-preview
+          - lane: web-smoke
+            bake-target: langfuse-web
+          - lane: worker-smoke
+            bake-target: langfuse-worker
+    uses: ./.github/workflows/docker-cache-shadow.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      lane: ${{ matrix.lane }}
+      workspace: boringcache/langfuse-pilot
+      source-revision: ${{ inputs.source-revision }}
+      cache-tag: lf-plus-${{ matrix.lane }}
+      bake-target: ${{ matrix.bake-target || '' }}
+      require-cache: ${{ inputs.require-cache }}

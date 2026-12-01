@@ -1,0 +1,45 @@
+name: Langfuse Docker Plus seed and replay
+
+on:
+  push:
+    branches: [cache-shadow-plus]
+    paths:
+      - .github/workflows/fork-cache-shadow-plus-seed.yml
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: langfuse-docker-cache-shadow-rolling
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    if: github.repository == 'boringcache/langfuse' && github.event.created
+    name: Seed 5d19bd9
+    uses: ./.github/workflows/fork-cache-shadow-plus-revision.yml
+    with:
+      source-revision: 5d19bd945f3a23bf3f75e310b102076822bd3927
+      require-cache: false
+
+  first:
+    name: Roll to 43f9cc6
+    needs: seed
+    uses: ./.github/workflows/fork-cache-shadow-plus-revision.yml
+    with:
+      source-revision: 43f9cc68d0339ea41528195b2e6770a0f1eab173
+
+  second:
+    name: Roll to a9c7623
+    needs: first
+    uses: ./.github/workflows/fork-cache-shadow-plus-revision.yml
+    with:
+      source-revision: a9c76233660e357ba1f35e0abeebd9ec6202d932
+
+  third:
+    name: Roll to 8f81c2f
+    needs: second
+    uses: ./.github/workflows/fork-cache-shadow-plus-revision.yml
+    with:
+      source-revision: 8f81c2ffc396a5acb1fada5bb1b2aac8cf4c4169

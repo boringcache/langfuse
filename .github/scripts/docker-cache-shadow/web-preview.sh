@@ -3,7 +3,7 @@
 case "$1" in
   build)
     boringcache docker --workspace "$CACHE_WORKSPACE" \
-      --tag "$CACHE_TAG" --write \
+      --tag "$CACHE_TAG" --write --mount-cache \
       --tool-cache "turbo:$CACHE_TAG-turbo" --tool-cache "go:$CACHE_TAG-go" \
       -- docker buildx build --load \
       --build-arg "NEXT_PUBLIC_BUILD_ID=$SOURCE_SHA" \
